@@ -7,29 +7,21 @@ on:
     - cron: '17,47 * * * *'
 
 permissions:
-  contents: write
+  contents: read
 
 jobs:
   atualizar:
     runs-on: ubuntu-latest
 
     steps:
-      - uses: actions/checkout@v4
-
-      - name: Consultar Caixa
+      - name: Testar Noticias
+        continue-on-error: true
         run: |
-          curl -fsSL --retry 3 --max-time 30 \
-          https://servicebus2.caixa.gov.br/portaldeloterias/api/lotofacil \
-          -o resultado.tmp
+          curl -fsSL --max-time 30 https://todasasnoticias.com.br/loterias/lotofacil/ -o noticias.html
+          grep -oE '3848|3849' noticias.html | sort -u
 
-          python -c 'import json; d=json.load(open("resultado.tmp")); assert d["numero"] > 0; n=list(map(int,d["listaDezenas"])); assert len(set(n)) == 15 and all(1 <= x <= 25 for x in n); print(d["numero"])'
-
-          mv resultado.tmp resultado.json
-
-      - name: Salvar resultado
+      - name: Testar Valor Final
         run: |
-          git config user.name "github-actions[bot]"
-          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git add resultado.json
-          git diff --cached --quiet || git commit -m "Atualizar resultado"
-          git push
+          curl -fsSL --max-time 30 https://valorfinal.com.br/dados/loterias/lotofacil.csv -o resultados.csv
+          head -n 3 resultados.csv
+          tail -n 3 resultados.csv

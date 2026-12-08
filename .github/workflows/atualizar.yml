@@ -7,21 +7,61 @@ on:
     - cron: '17,47 * * * *'
 
 permissions:
-  contents: read
+  contents: write
+
+concurrency:
+  group: atualizar-resultados
+  cancel-in-progress: false
 
 jobs:
   atualizar:
     runs-on: ubuntu-latest
 
     steps:
-      - name: Testar Noticias
-        continue-on-error: true
-        run: |
-          curl -fsSL --max-time 30 https://todasasnoticias.com.br/loterias/lotofacil/ -o noticias.html
-          grep -oE '3848|3849' noticias.html | sort -u
+      - uses: actions/checkout@v4
 
-      - name: Testar Valor Final
+      - name: Baixar resultados
         run: |
-          curl -fsSL --max-time 30 https://valorfinal.com.br/dados/loterias/lotofacil.csv -o resultados.csv
-          head -n 3 resultados.csv
-          tail -n 3 resultados.csv
+          curl -fsSL --retry 3 --max-time 60 https://valorfinal.com.br/dados/loterias/lotofacil.csv -o resultados.tmp
+
+      - name: Validar historico
+        run: |
+          python - <<'PY'
+          import csv
+          from pathlib import Path
+          from datetime import date
+
+          def carregar(arquivo):
+              dados = {}
+              with open(arquivo, encoding="utf-8-sig") as f:
+                  for linha in csv.DictReader(f, delimiter=";"):
+                      n = int(linha["concurso"])
+                      dezenas = tuple(sorted(map(int, linha["dezenas"].split())))
+                      data = date.fromisoformat(linha["data"])
+                      assert n > 0 and n not in dados
+                      assert len(dezenas) == len(set(dezenas)) == 15
+                      assert all(1 <= x <= 25 for x in dezenas)
+                      dados[n] = (data, dezenas)
+              return dados
+
+          dados = carregar("resultados.tmp")
+          assert dados and max(dados) >= 3848
+          assert set(dados) == set(range(1, max(dados) + 1))
+
+          destino = Path("resultados.csv")
+          if destino.exists():
+              antigos = carregar(destino)
+              assert all(dados.get(n) == v for n, v in antigos.items())
+
+          Path("resultados.tmp").replace(destino)
+          print("Concursos:", len(dados))
+          print("Ultimo concurso:", max(dados))
+          PY
+
+      - name: Salvar resultados
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add resultados.csv
+          git diff --cached --quiet || git commit -m "Atualizar historico"
+          git push
